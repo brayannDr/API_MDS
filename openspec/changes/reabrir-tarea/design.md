@@ -33,3 +33,65 @@ La API de la semana 9 es una sola aplicación FastAPI en `main.py`, con las tare
 - Escenario 1: `POST /tasks`, `PUT /complete`, `PUT /reopen` → HTTP 200, `completed: false`, sin `message`; `GET /tasks` lo confirma.
 - Escenario 2: repetir `PUT /reopen` con el mismo id → HTTP 200, `completed: false` y `message: "La tarea ya está pendiente"`.
 - Adicional: `PUT /reopen` con un id inexistente → HTTP 404.
+
+
+## Arquitectura
+
+Mensaje de actualización del diseño (taller 3.5): *Conserva Python, FastAPI, Uvicorn y Swagger UI sobre una sola aplicación con almacenamiento en memoria. Aplica el cambio en `main.py` (helper `find_task` y ruta `reopen_task`). Respeta la convención de HTTP 404 y las operaciones existentes, y propón cómo comprobar la mantenibilidad y la confiabilidad.*
+
+```mermaid
+flowchart LR
+    U["Usuario<br/>(Swagger UI en /docs)"]
+    S["Uvicorn + FastAPI<br/>(un solo proceso, main.py)"]
+    R["reopen_task<br/>PUT /tasks/{task_id}/reopen"]
+    H["find_task<br/>(helper compartido con complete_task)"]
+    M[("tasks<br/>lista en memoria")]
+
+    U -- "1. PUT /tasks/{task_id}/reopen (HTTP)" --> S
+    S -- "2. enruta" --> R
+    R -- "3. busca el id" --> H
+    H -- "4. lee / modifica" --> M
+    R -. "5. JSON: 200 con la tarea o 404" .-> U
+```
+
+| Pregunta | Respuesta |
+| --- | --- |
+| ¿Cómo se despliega? | Un solo proceso: la aplicación FastAPI servida por Uvicorn (`python -m uvicorn main:app`) en `127.0.0.1:8000`, sin base de datos ni servicios externos. |
+| ¿Cómo se comunica? | Por HTTP con JSON. Swagger UI envía `PUT /tasks/{task_id}/reopen` sin cuerpo; la API responde HTTP 200 con la tarea (con `message` solo si ya estaba pendiente) o HTTP 404 con `detail`. |
+| ¿Cómo se organiza? | Todo en `main.py`: el modelo `TaskCreate`, la lista `tasks` (almacenamiento), las rutas (interfaz HTTP), el helper `find_task` (búsqueda y 404) y `reopen_task` (regla de reapertura). Swagger UI la genera FastAPI. |
+
+## Tecnologías
+
+- **Python:** lenguaje en que está escrita la API.
+- **FastAPI:** framework web que define las rutas y genera la documentación OpenAPI.
+- **Uvicorn:** servidor ASGI que ejecuta la aplicación.
+- **Swagger UI:** interfaz de prueba en `/docs`, generada por FastAPI.
+- **Laravel y LAMP (en otro sistema):** Laravel es un framework de PHP que organiza el código; LAMP (Linux, Apache, MySQL, PHP) es una pila de ejecución que lo hospeda.
+
+## Atributos de calidad
+
+| Atributo | Método de verificación | Resultado esperado |
+| --- | --- | --- |
+| **Mantenibilidad** (elegido) | Revisar `main.py` y buscar el bucle de búsqueda por id y el texto del 404: cambiar el 404 o la regla de reapertura debe requerir editar un solo lugar (`find_task` o `reopen_task`). | La lógica de búsqueda y el 404 aparecen una sola vez; `complete_task` y `reopen_task` usan el mismo helper. |
+| **Confiabilidad** (elegido) | Ejecutar los escenarios 2 y 3 en Swagger UI y confirmar con `GET /tasks` que el estado no se corrompe. | Reabrir una tarea ya pendiente no escribe nada (`completed: false`, `message` solo en la respuesta); un id inexistente devuelve HTTP 404 sin modificar ninguna tarea. |
+| Rendimiento | No se mide. | La búsqueda es lineal sobre una lista pequeña en memoria; no es un riesgo en este alcance. |
+| Escalabilidad | No aplica. | Un solo proceso con datos en memoria; escalar requeriría persistencia, fuera de alcance. |
+| Seguridad | No aplica. | La API no tiene autenticación y el alcance la excluye. |
+
+
+## Revisión de principios de diseño
+
+| Principio | Decisión en este cambio |
+| --- | --- |
+| **SRP / alta cohesión** | La regla de reapertura vive solo en `reopen_task` (completada → pendiente; ya pendiente → aviso sin escribir). `find_task` tiene una única responsabilidad: localizar la tarea por id o lanzar el 404. Cada función tiene una sola razón para cambiar, y por eso la regla corresponde a `reopen_task` y no a la búsqueda ni a la ruta de completar. |
+| **Bajo acoplamiento** | La regla se comprueba desde la API HTTP (`PUT /tasks/{task_id}/reopen`), de modo que cualquier cliente puede usarla (Swagger UI, `curl` u otro). La regla no lee ni depende de nada de Swagger, que es solo un cliente generado por FastAPI a partir de la definición de la ruta. `reopen_task` solo depende de `find_task` y de la lista `tasks`, no de otras rutas. |
+| **DRY** | La búsqueda por id y el 404 quedan escritos una sola vez, en `find_task`, y los comparten `complete_task` y `reopen_task`. La regla de reapertura queda solo en `reopen_task`. Si otra operación necesitara una tarea por id (por ejemplo, eliminar), reutilizaría `find_task`. |
+| **KISS** | Cambio mínimo: una ruta (`reopen_task`) y un helper (`find_task`) dentro de `main.py`, sin archivos nuevos, sin dependencias nuevas y sin campos nuevos en la tarea. Se descartaron el envoltorio `{message, task}` y la persistencia por exceder el alcance. Componentes necesarios: la ruta, el helper y la lista en memoria existente. |
+
+
+## Aprobación del diseño
+
+- **Fecha:** 2026-12-06
+- **Revisaron:** Brayan Steven Narváez Aguirre y Dylan Anthony Cadena Cadena
+- **Decisión:** Aprobado
+- **Motivo:** Cumple con los criterios.
