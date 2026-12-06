@@ -25,7 +25,7 @@ def create_task(data: TaskCreate):
 def complete_task(task_id:int):
     for task in tasks:
         if task["id"] == task_id:
-            task["completed"] == True
+            task["completed"] = True
             return task
     raise HTTPException(status_code=404, detail="Tarea no econtrada")
 
